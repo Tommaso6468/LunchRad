@@ -46,7 +46,9 @@ jobs:
       - run: npm ci
       # Full verification again: never ship a build that was not tested as-is.
       - run: npm run verify
-      - run: npm audit --audit-level=high
+      # Same rule as CI: nothing in production dependencies, high/critical
+      # elsewhere only with a dated exception (scripts/security/audit-exceptions.json).
+      - run: node scripts/security/audit.mjs
 
       - name: Apply database migrations
         working-directory: worker
