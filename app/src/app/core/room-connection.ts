@@ -1,5 +1,5 @@
 import { computed, signal } from '@angular/core';
-import { markReceived } from './received-at';
+import { markReceived, receivedAt } from './received-at';
 import {
   CLOSE_CODES,
   WS_PROTOCOL,
@@ -18,6 +18,8 @@ export type FinishReason = CloseReason | 'kicked' | 'left' | 'gone';
 
 const PING_MS = 25_000;
 const MAX_BACKOFF_MS = 10_000;
+/** Allowance for this device's clock and the server's alarm before calling a room over. */
+const CLOSE_GRACE_MS = 30_000;
 
 /**
  * One live connection to a room. Reconnects with backoff when the network
@@ -41,7 +43,15 @@ export class RoomConnection {
   private pingTimer: ReturnType<typeof setInterval> | undefined;
   private closedReason: CloseReason | null = null;
   private readonly onVisible = () => {
-    if (document.visibilityState === 'visible' && this.status() === 'reconnecting') {
+    if (document.visibilityState !== 'visible' || this.status() === 'finished') return;
+    // Back from the lock screen after the room's time ran out: over, not "reconnecting".
+    const over = this.pastClosing();
+    if (over) {
+      this.dispose();
+      this.finish(over);
+      return;
+    }
+    if (this.status() === 'reconnecting') {
       this.attempts = 0;
       this.open();
     }
@@ -160,7 +170,7 @@ export class RoomConnection {
       [CLOSE_CODES.left]: 'left',
       [CLOSE_CODES.unauthorized]: 'gone',
     };
-    const reason = final[code];
+    const reason = final[code] ?? this.pastClosing();
     if (reason) {
       this.finish(reason);
       return;
@@ -170,6 +180,24 @@ export class RoomConnection {
     const delay = Math.min(MAX_BACKOFF_MS, 1000 * 2 ** this.attempts);
     this.attempts += 1;
     this.retryTimer = setTimeout(() => this.open(), delay);
+  }
+
+  /**
+   * Whether the room must be closed by now, going by the last snapshot: its
+   * 30-minute lifetime, or the countdown after the result. Catches the case
+   * where the "closed" message was missed because the phone was asleep.
+   */
+  private pastClosing(): CloseReason | null {
+    const state = this.state();
+    if (!state) return null;
+    if (Date.now() > state.expiresAt + CLOSE_GRACE_MS) return 'expired';
+    if (
+      state.closesInMs !== null &&
+      performance.now() > receivedAt(state) + state.closesInMs + CLOSE_GRACE_MS
+    ) {
+      return 'finished';
+    }
+    return null;
   }
 
   private finish(reason: FinishReason): void {

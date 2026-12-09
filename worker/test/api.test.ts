@@ -1,3 +1,4 @@
+import { CLOSE_CODES } from '@lunchrad/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   call,
@@ -262,8 +263,11 @@ describe('GET /api/rooms/:code/ws', () => {
     ).toBe(426);
   });
 
-  it('returns 404 for rooms that do not exist', async () => {
-    await expect(openSocket('ZZZZZZ')).rejects.toThrow(/upgrade failed: 404/);
+  it('closes the socket as unauthorized for rooms that do not exist', async () => {
+    // Not a 404: the browser would see a dropped connection and keep retrying.
+    const socket = await openSocket('ZZZZZZ');
+    expect(await socket.closed).toMatchObject({ code: CLOSE_CODES.unauthorized });
+    expect(socket.messages).toEqual([]);
   });
 });
 

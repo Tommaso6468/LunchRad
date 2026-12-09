@@ -275,6 +275,9 @@ describe('timers', () => {
     await advance(host.code, LIMITS.roomLifetimeMs);
     expect((await socket.next('closed')).reason).toBe('expired');
     expect((await joinRoom(host.code, 'Late')).status).toBe(404);
+    // A phone that slept through it reconnects: told the room is over, not left retrying.
+    const late = await openSocket(host.code);
+    expect((await late.closed).code).toBe(CLOSE_CODES.unauthorized);
   });
 
   it('closes a room after 5 minutes with nobody connected', async () => {

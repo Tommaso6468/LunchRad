@@ -103,7 +103,10 @@ import { TeamKeyForm } from './team-key-form';
         </header>
 
         @if (conn.status() === 'reconnecting') {
-          <p class="banner" role="status">{{ t.room.reconnecting }}</p>
+          <p class="banner" role="status">
+            {{ t.room.reconnecting }}
+            <a routerLink="/" class="banner-link">{{ t.finished.home }}</a>
+          </p>
         } @else if (conn.status() === 'connecting') {
           <p class="banner" role="status">{{ t.room.connecting }}</p>
         }
