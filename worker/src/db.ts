@@ -26,7 +26,7 @@ export interface MenuItem {
 export interface AuditInput {
   email: string;
   action: string;
-  entity: 'restaurant' | 'preset' | 'room' | 'team_key' | 'history';
+  entity: 'restaurant' | 'preset' | 'room' | 'team_key' | 'history' | 'setting';
   entityId: string | null;
   detail?: Record<string, unknown>;
 }
@@ -134,19 +134,20 @@ export async function presetSummaries(db: D1Database): Promise<PresetSummary[]> 
  * unknown preset id. Rows are re-validated: anything that would not pass the
  * room's own rules is skipped.
  */
+/** The restaurants of a preset (the default when no id) and the preset's name. */
 export async function presetMenu(
   db: D1Database,
   presetId: string | undefined,
-): Promise<MenuItem[] | null> {
+): Promise<{ name: string | null; items: MenuItem[] } | null> {
   const preset = await db
     .prepare(
       presetId === undefined
-        ? 'SELECT id FROM preset WHERE is_default = 1'
-        : 'SELECT id FROM preset WHERE id = ?',
+        ? 'SELECT id, name FROM preset WHERE is_default = 1'
+        : 'SELECT id, name FROM preset WHERE id = ?',
     )
     .bind(...(presetId === undefined ? [] : [presetId]))
-    .first<{ id: string }>();
-  if (!preset) return presetId === undefined ? [] : null;
+    .first<{ id: string; name: string }>();
+  if (!preset) return presetId === undefined ? { name: null, items: [] } : null;
 
   const { results } = await db
     .prepare(
@@ -164,7 +165,7 @@ export async function presetMenu(
     if (!name || categories === undefined || mapsUrl === undefined) continue;
     menu.push({ name, categories, mapsUrl });
   }
-  return menu;
+  return { name: preset.name, items: menu };
 }
 
 export async function restaurantCount(db: D1Database): Promise<number> {
@@ -258,6 +259,39 @@ export async function openRooms(
     )
     .all<{ code: string; created_at: number; expires_at: number }>();
   return results.map((r) => ({ code: r.code, createdAt: r.created_at, expiresAt: r.expires_at }));
+}
+
+// ---------- Settings ----------
+
+export interface AnnounceRoomsSetting {
+  enabled: boolean;
+  updatedAt: number | null;
+  updatedBy: string | null;
+}
+
+/** Whether open rooms are shown to the team (popup and list). Off unless an admin turned it on. */
+export async function announceRooms(db: D1Database): Promise<AnnounceRoomsSetting> {
+  const row = await db
+    .prepare("SELECT value, updated_at, updated_by FROM app_setting WHERE key = 'announce_rooms'")
+    .first<{ value: string; updated_at: number; updated_by: string }>();
+  return row
+    ? { enabled: row.value === '1', updatedAt: row.updated_at, updatedBy: row.updated_by }
+    : { enabled: false, updatedAt: null, updatedBy: null };
+}
+
+export function setAnnounceRoomsStatement(
+  db: D1Database,
+  enabled: boolean,
+  now: number,
+  email: string,
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO app_setting (key, value, updated_at, updated_by) VALUES ('announce_rooms', ?, ?, ?)
+       ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at,
+       updated_by = excluded.updated_by`,
+    )
+    .bind(enabled ? '1' : '0', now, email);
 }
 
 // ---------- Team key ----------

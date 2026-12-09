@@ -25,6 +25,7 @@ import {
   PRESET_MAX_RESTAURANTS,
   restaurantInput,
   acceptableTeamKey,
+  announceRoomsInput,
   teamKeyInput,
   type AdminError,
 } from '@lunchrad/shared';
@@ -32,6 +33,7 @@ import { Hono, type Context, type Next } from 'hono';
 import { adminConfig, verifyAccessJwt, type AdminIdentity } from './access.ts';
 import { randomId } from './crypto.ts';
 import {
+  announceRooms,
   auditStatement,
   isUniqueViolation,
   listAudit,
@@ -42,6 +44,7 @@ import {
   presetCount,
   restaurantCount,
   restaurantNameKey,
+  setAnnounceRoomsStatement,
   type AuditInput,
 } from './db.ts';
 import { isConfigured, type ConfiguredEnv, type Env } from './env.ts';
@@ -494,6 +497,27 @@ admin.get('/rooms', async (c) => {
     if (summary) rooms.push({ ...row, ...summary });
   }
   return ok({ rooms });
+});
+
+/** Whether open rooms are announced to the team (popup on the home screen and a list). */
+admin.get('/settings/announce-rooms', async (c) => ok(await announceRooms(c.get('env').DB)));
+
+admin.put('/settings/announce-rooms', async (c) => {
+  const env = c.get('env');
+  const parsed = announceRoomsInput.safeParse(await body(c));
+  if (!parsed.success) return fail('bad_request');
+  const now = Date.now();
+  const email = c.get('admin').email;
+  await env.DB.batch([
+    setAnnounceRoomsStatement(env.DB, parsed.data.enabled, now, email),
+    auditStatement(env.DB, now, {
+      email,
+      action: parsed.data.enabled ? 'enable' : 'disable',
+      entity: 'setting',
+      entityId: 'announce_rooms',
+    }),
+  ]);
+  return ok(await announceRooms(env.DB));
 });
 
 admin.post('/rooms/:code/close', async (c) => {

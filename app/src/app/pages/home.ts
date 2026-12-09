@@ -9,19 +9,28 @@ import {
   viewChild,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { normalizeName, normalizeRoomCode, type PresetSummary } from '@lunchrad/shared';
+import {
+  normalizeName,
+  normalizeRoomCode,
+  type OpenRoom,
+  type PresetSummary,
+} from '@lunchrad/shared';
 import { Api, ApiFailure } from '../core/api';
 import { DeviceStore } from '../core/storage';
 import { Turnstile } from '../core/turnstile';
 import { nl } from '../i18n/nl';
 import { bindInput, errorText } from '../ui/forms';
+import { RoomInvite } from '../ui/room-invite';
 import { ThemeToggle } from '../ui/theme-toggle';
 import { TeamKeyForm } from './team-key-form';
+
+/** How often the home screen looks for new rooms while it is open and visible. */
+const OPEN_ROOMS_POLL_MS = 30_000;
 
 @Component({
   selector: 'app-home',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TeamKeyForm, RouterLink, ThemeToggle],
+  imports: [TeamKeyForm, RouterLink, ThemeToggle, RoomInvite],
   template: `
     <header class="masthead">
       <h1 class="wordmark">{{ t.appName }}</h1>
@@ -31,6 +40,51 @@ import { TeamKeyForm } from './team-key-form';
     @if (!hasTeam()) {
       <app-team-key-form (done)="onTeamReady()" />
     } @else {
+      @if (openRooms().length > 0) {
+        <section class="panel" aria-labelledby="open-title">
+          <h2 id="open-title">{{ t.openRooms.title }}</h2>
+          <p class="muted">{{ t.openRooms.intro }}</p>
+          <ul class="open-rooms">
+            @for (r of openRooms(); track r.code) {
+              <li>
+                <div>
+                  <span class="open-host">{{ t.openRooms.host(r.hostName) }}</span>
+                  <span class="hint">
+                    {{
+                      t.openRooms.detail(
+                        r.listName,
+                        r.participants,
+                        minutesAgo(r),
+                        t.openRooms.phase[r.phase] ?? null
+                      )
+                    }}
+                  </span>
+                </div>
+                @if (isMember(r.code)) {
+                  <a
+                    class="button secondary open-action"
+                    [routerLink]="['/r', r.code]"
+                    [attr.aria-label]="t.openRooms.backLabel(r.hostName)"
+                    >{{ t.openRooms.back }}</a
+                  >
+                } @else {
+                  <button
+                    type="button"
+                    class="primary open-action"
+                    [disabled]="busy()"
+                    [attr.aria-label]="t.openRooms.joinLabel(r.hostName)"
+                    (click)="joinOpen(r)"
+                  >
+                    {{ t.openRooms.join }}
+                  </button>
+                }
+              </li>
+            }
+          </ul>
+          <p class="error" role="alert">{{ openError() }}</p>
+        </section>
+      }
+
       <section class="panel" aria-labelledby="join-title">
         <h2 id="join-title">{{ t.join.title }}</h2>
         <p class="muted">{{ t.join.intro }}</p>
@@ -135,6 +189,14 @@ import { TeamKeyForm } from './team-key-form';
       <a routerLink="/statistieken" class="button secondary stats-link">{{ t.stats.link }}</a>
     }
 
+    <app-room-invite
+      [room]="invite()"
+      [busy]="busy()"
+      [error]="inviteError()"
+      (accepted)="acceptInvite($event)"
+      (declined)="declineInvite($event)"
+    />
+
     <footer class="home-foot">
       <!-- A real page load, not an in-app route: Cloudflare Access must see it to ask for the login. -->
       <a href="/admin" class="admin-link">{{ t.admin.entry }}</a>
@@ -148,6 +210,7 @@ export class Home {
   private readonly router = inject(Router);
   private readonly turnstile = inject(Turnstile);
   private readonly botCheck = viewChild<ElementRef<HTMLElement>>('botCheck');
+  private readonly inviteSheet = viewChild.required(RoomInvite);
 
   protected readonly t = nl;
   protected readonly bind = bindInput;
@@ -160,6 +223,11 @@ export class Home {
   protected readonly botCheckState = signal<'loading' | 'ready' | 'failed'>('loading');
   protected readonly presets = signal<PresetSummary[]>([]);
   protected readonly presetId = signal('');
+  protected readonly openRooms = signal<OpenRoom[]>([]);
+  protected readonly invite = signal<OpenRoom | null>(null);
+  protected readonly inviteError = signal('');
+  protected readonly openError = signal('');
+  private pollTimer: ReturnType<typeof setInterval> | undefined;
 
   private turnstileToken: string | null = null;
   private widgetId: string | null = null;
@@ -167,12 +235,23 @@ export class Home {
   private turnstileApi: Awaited<ReturnType<Turnstile['load']>> | null = null;
 
   constructor() {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void this.loadOpenRooms();
+    };
     afterNextRender(() => {
       void this.renderBotCheck();
       void this.loadPresets();
+      void this.loadOpenRooms();
+      document.addEventListener('visibilitychange', onVisible);
+      // Also catches rooms made while this screen is already open.
+      this.pollTimer = setInterval(() => {
+        if (document.visibilityState === 'visible') void this.loadOpenRooms();
+      }, OPEN_ROOMS_POLL_MS);
     });
     inject(DestroyRef).onDestroy(() => {
       if (this.widgetId) this.turnstileApi?.remove(this.widgetId);
+      clearInterval(this.pollTimer);
+      document.removeEventListener('visibilitychange', onVisible);
     });
   }
 
@@ -180,6 +259,94 @@ export class Home {
     this.hasTeam.set(true);
     setTimeout(() => void this.renderBotCheck());
     void this.loadPresets();
+    void this.loadOpenRooms();
+  }
+
+  protected isMember(code: string): boolean {
+    return this.store.room(code) !== null;
+  }
+
+  protected minutesAgo(room: OpenRoom): number {
+    return Math.max(0, Math.floor((Date.now() - room.createdAt) / 60_000));
+  }
+
+  /** Optional: when it fails or an admin switched it off, the home screen is as before. */
+  private async loadOpenRooms(): Promise<void> {
+    if (!this.store.teamToken()) return;
+    try {
+      const { enabled, rooms } = await this.api.openRooms();
+      this.openRooms.set(enabled ? rooms : []);
+    } catch {
+      return;
+    }
+    this.maybeInvite();
+  }
+
+  /** The newest room still choosing, that this device is not in and has not said no to. */
+  private maybeInvite(): void {
+    if (this.invite() || this.busy()) return;
+    // Never pop up over someone typing a name or a code.
+    if (document.activeElement instanceof HTMLInputElement) return;
+    const room = this.openRooms().find(
+      (r) =>
+        r.phase === 'lobby' &&
+        !this.isMember(r.code) &&
+        !this.store.inviteDeclined(r.code, r.createdAt),
+    );
+    if (!room) return;
+    this.inviteError.set('');
+    this.invite.set(room);
+    setTimeout(() => this.inviteSheet().open());
+  }
+
+  protected acceptInvite(room: OpenRoom): void {
+    void this.joinOpen(room, this.inviteError, () => {
+      this.inviteSheet().close();
+      this.invite.set(null);
+    });
+  }
+
+  protected declineInvite(room: OpenRoom): void {
+    this.store.declineInvite(room.code, room.createdAt);
+    this.invite.set(null);
+  }
+
+  /**
+   * One tap with the name this device used before. Without one, or when that
+   * name is taken in the room, the room's own page asks for a name.
+   */
+  protected async joinOpen(
+    room: OpenRoom,
+    error = this.openError,
+    done: () => void = () => undefined,
+  ): Promise<void> {
+    error.set('');
+    const name = normalizeName(this.store.lastName());
+    if (!name) {
+      done();
+      void this.router.navigate(['/r', room.code]);
+      return;
+    }
+    await this.run(error, async () => {
+      try {
+        const creds = await this.api.joinRoom(room.code, name);
+        done();
+        this.enter(creds, name);
+      } catch (failure) {
+        if (
+          failure instanceof ApiFailure &&
+          (failure.code === 'name_taken' || failure.code === 'invalid_name')
+        ) {
+          done();
+          void this.router.navigate(['/r', room.code]);
+          return;
+        }
+        if (failure instanceof ApiFailure && failure.code === 'room_not_found') {
+          void this.loadOpenRooms();
+        }
+        throw failure;
+      }
+    });
   }
 
   protected async join(event: Event): Promise<void> {

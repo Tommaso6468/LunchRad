@@ -97,6 +97,8 @@ export const adminRoom = z.strictObject({
   phase: z.enum(['lobby', 'spinning', 'voting', 'result']),
   participants: z.number(),
   connected: z.number(),
+  hostName: z.string(),
+  listName: z.nullable(z.string()),
 });
 export type AdminRoom = z.infer<typeof adminRoom>;
 
@@ -158,7 +160,39 @@ export const teamKeyStatus = z.strictObject({
 });
 export type TeamKeyStatus = z.infer<typeof teamKeyStatus>;
 
+// ---------- Settings ----------
+
+export const announceRoomsInput = z.strictObject({ enabled: z.boolean() });
+export const announceRoomsStatus = z.strictObject({
+  enabled: z.boolean(),
+  updatedAt: z.nullable(z.number()),
+  updatedBy: z.nullable(z.string()),
+});
+export type AnnounceRoomsStatus = z.infer<typeof announceRoomsStatus>;
+
 // ---------- Public (team session) ----------
+
+/** At most this many rooms are announced; the newest first. */
+export const OPEN_ROOMS_MAX = 10;
+
+/**
+ * Rooms the team can join without typing the code, when an admin switched
+ * announcing on. No participant names besides the host's.
+ */
+export const openRoom = z.strictObject({
+  code: z.string().check(z.regex(/^[A-Z0-9]{6}$/)),
+  hostName: z.string(),
+  listName: z.nullable(z.string()),
+  participants: z.number(),
+  phase: z.enum(['lobby', 'spinning', 'voting']),
+  createdAt: z.number(),
+});
+export type OpenRoom = z.infer<typeof openRoom>;
+export const openRoomsResponse = z.strictObject({
+  enabled: z.boolean(),
+  rooms: z.array(openRoom).check(z.maxLength(OPEN_ROOMS_MAX)),
+});
+export type OpenRoomsResponse = z.infer<typeof openRoomsResponse>;
 
 export const presetSummary = z.strictObject({
   id,

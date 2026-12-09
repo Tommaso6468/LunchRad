@@ -107,6 +107,38 @@ export const nl = {
     joinRoomTitle: (code: string) => `Meedoen met kamer ${code}`,
   },
 
+  /** The popup for a room someone just made. */
+  invite: {
+    question: (host: string) => `Wil je meedoen met de kamer van ${host}?`,
+    list: (name: string) => `Lijst: ${name}`,
+    people: (count: number) => (count === 1 ? '1 persoon' : `${count} personen`),
+    yes: 'Ja, meedoen',
+    no: 'Nee',
+  },
+
+  openRooms: {
+    title: 'Open kamers',
+    intro: 'Doe mee zonder code.',
+    host: (name: string) => `Kamer van ${name}`,
+    detail: (list: string | null, people: number, minutes: number, phase: string | null) =>
+      [
+        list,
+        people === 1 ? '1 persoon' : `${people} personen`,
+        phase ?? (minutes < 1 ? 'net gemaakt' : `${minutes} min geleden gemaakt`),
+      ]
+        .filter(Boolean)
+        .join(', '),
+    phase: {
+      lobby: null,
+      spinning: 'het rad draait',
+      voting: 'er wordt gestemd',
+    } as Record<string, string | null>,
+    join: 'Meedoen',
+    joinLabel: (host: string) => `Meedoen met de kamer van ${host}`,
+    back: 'Terug',
+    backLabel: (host: string) => `Terug naar de kamer van ${host}`,
+  },
+
   nameLabel: 'Je naam',
   nameHint: 'Zo zien de anderen je. Maximaal 20 tekens.',
 
@@ -351,6 +383,13 @@ export const nl = {
       },
       closesIn: (minutes: number) => `sluit over ${minutes} min`,
       closed: (code: string) => `Kamer ${code} gesloten`,
+      host: (name: string, list: string | null) =>
+        list ? `Van ${name}, lijst ${list}` : `Van ${name}`,
+      announce: 'Open kamers aankondigen',
+      announceHint:
+        'Wie de site opent, krijgt een melding om mee te doen met een kamer die net is gemaakt, en ziet de open kamers op het beginscherm. Dan hoeft niemand een code te delen. Iedereen met de teamcode ziet de kamers.',
+      announceOn: 'Open kamers worden aangekondigd',
+      announceOff: 'Open kamers worden niet meer aangekondigd',
     },
     history: {
       intro:
@@ -397,6 +436,7 @@ export const nl = {
         room: 'Kamer',
         team_key: 'Teamcode',
         history: 'Lunch',
+        setting: 'Instelling',
       } as Record<string, string>,
       action: {
         create: 'toegevoegd',
@@ -409,6 +449,8 @@ export const nl = {
         rotate: 'vernieuwd',
         save_from_room: 'opgeslagen vanuit een kamer',
         clear: 'alles gewist',
+        enable: 'aangezet',
+        disable: 'uitgezet',
       } as Record<string, string>,
     },
     errors: {

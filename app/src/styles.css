@@ -780,3 +780,43 @@ app-status:has(.app-status:empty) {
   background: var(--bg);
   color: var(--ink);
 }
+
+/* ---------- Open rooms (home) ---------- */
+
+.open-rooms {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.open-rooms li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-top: 1.5px solid var(--line);
+}
+
+.open-rooms li:first-child {
+  border-top: 0;
+}
+
+.open-rooms li > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.open-host {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.open-action {
+  flex: 0 0 auto;
+  min-height: 2.75rem;
+  padding: 0.4rem 1rem;
+}

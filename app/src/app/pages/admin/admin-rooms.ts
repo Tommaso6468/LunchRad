@@ -10,6 +10,20 @@ import { AdminStore } from './admin-store';
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [RoomCode],
   template: `
+    <div class="announce">
+      <label class="check">
+        <input
+          type="checkbox"
+          role="switch"
+          [checked]="announce()"
+          [disabled]="announce() === null || saving()"
+          (change)="setAnnounce($event)"
+          aria-describedby="announce-hint"
+        />
+        <strong>{{ t.announce }}</strong>
+      </label>
+      <p id="announce-hint" class="hint">{{ t.announceHint }}</p>
+    </div>
     <p class="muted">{{ t.intro }}</p>
     <div class="row">
       <button type="button" class="secondary" (click)="load()" [disabled]="loading()">
@@ -24,6 +38,7 @@ import { AdminStore } from './admin-store';
           <li>
             <div class="item-main">
               <app-room-code [code]="r.code" [label]="codeLabel" size="small" />
+              <span>{{ t.host(r.hostName, r.listName) }}</span>
               <span class="hint">
                 {{ t.phase[r.phase] }}, {{ t.people(r.connected, r.participants) }},
                 {{ t.closesIn(minutesLeft(r)) }}
@@ -44,6 +59,19 @@ import { AdminStore } from './admin-store';
       </ul>
     }
   `,
+  styles: `
+    .announce {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-1);
+      padding-bottom: var(--space-3);
+      margin-bottom: var(--space-2);
+      border-bottom: 1.5px solid var(--line);
+    }
+    .announce .hint {
+      margin: 0;
+    }
+  `,
 })
 export class AdminRooms {
   private readonly store = inject(AdminStore);
@@ -52,9 +80,36 @@ export class AdminRooms {
   protected readonly codeLabel = nl.room.codeLabel;
   protected readonly rooms = signal<AdminRoom[]>([]);
   protected readonly loading = signal(false);
+  /** Null until loaded. */
+  protected readonly announce = signal<boolean | null>(null);
+  protected readonly saving = signal(false);
 
   constructor() {
     void this.load();
+    void this.loadAnnounce();
+  }
+
+  private async loadAnnounce(): Promise<void> {
+    try {
+      this.announce.set((await this.store.api.announceRooms()).enabled);
+    } catch (error) {
+      this.store.fail(error);
+    }
+  }
+
+  protected async setAnnounce(event: Event): Promise<void> {
+    const box = event.target as HTMLInputElement;
+    const enabled = box.checked;
+    this.saving.set(true);
+    try {
+      this.announce.set((await this.store.api.setAnnounceRooms(enabled)).enabled);
+      this.toasts.show(enabled ? this.t.announceOn : this.t.announceOff);
+    } catch (error) {
+      box.checked = !enabled;
+      this.store.fail(error);
+    } finally {
+      this.saving.set(false);
+    }
   }
 
   protected async load(): Promise<void> {

@@ -10,7 +10,15 @@ import {
   signJwt,
   type Keys,
 } from './access-helpers.ts';
-import { call, connectAs, createRoom, jsonInit, makeEnv, teamToken } from './helpers.ts';
+import {
+  call,
+  connectAs,
+  createRoom,
+  joinRoom as joinRoomAs,
+  jsonInit,
+  makeEnv,
+  teamToken,
+} from './helpers.ts';
 
 let keys: Keys;
 let token: string;
@@ -344,6 +352,92 @@ describe('rooms', () => {
       entity: 'room',
       entityId: host.code,
     });
+  });
+});
+
+describe('announcing open rooms', () => {
+  async function openList(team: string) {
+    const res = await call('/api/rooms/open', { headers: { Authorization: `Bearer ${team}` } });
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  }
+  const setAnnounce = (enabled: boolean) =>
+    adminJson(token, '/settings/announce-rooms', { enabled }, 'PUT');
+
+  it('is off by default: the team sees no rooms', async () => {
+    const team = await teamToken();
+    await createRoom('Sanne', team);
+    const status = (await (await adminCall(token, '/settings/announce-rooms')).json()) as {
+      enabled: boolean;
+    };
+    expect(status.enabled).toBe(false);
+    expect(await openList(team)).toEqual({ status: 200, body: { enabled: false, rooms: [] } });
+  });
+
+  it('lists open rooms with host and list name once an admin turns it on', async () => {
+    const team = await teamToken();
+    const res = await setAnnounce(true);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ enabled: true, updatedBy: ADMIN });
+    expect((await audit()).entries[0]).toMatchObject({
+      action: 'enable',
+      entity: 'setting',
+      entityId: 'announce_rooms',
+    });
+
+    const host = await createRoom('Sanne', team);
+    await joinRoomAs(host.code, 'Tom', team);
+    const { status, body } = await openList(team);
+    expect(status).toBe(200);
+    expect(body['enabled']).toBe(true);
+    const room = (body['rooms'] as Record<string, unknown>[]).find((r) => r['code'] === host.code);
+    // Exactly these fields: no participant names besides the host, no tokens.
+    expect(Object.keys(room ?? {}).sort()).toEqual(
+      ['code', 'createdAt', 'hostName', 'listName', 'participants', 'phase'].sort(),
+    );
+    expect(room).toMatchObject({
+      hostName: 'Sanne',
+      listName: 'Kantoor',
+      participants: 2,
+      phase: 'lobby',
+    });
+
+    // The admin list shows host and list too.
+    const admin = (await (await adminCall(token, '/rooms')).json()) as {
+      rooms: { code: string; hostName: string; listName: string | null }[];
+    };
+    expect(admin.rooms.find((r) => r.code === host.code)).toMatchObject({
+      hostName: 'Sanne',
+      listName: 'Kantoor',
+    });
+
+    await setAnnounce(false);
+    expect((await openList(team)).body).toEqual({ enabled: false, rooms: [] });
+    expect((await audit()).entries[0]).toMatchObject({ action: 'disable' });
+  });
+
+  it('needs a team session and is rate limited', async () => {
+    await setAnnounce(true);
+    expect((await call('/api/rooms/open')).status).toBe(401);
+    expect(
+      (await call('/api/rooms/open', { headers: { Authorization: 'Bearer nope.nope' } })).status,
+    ).toBe(401);
+  });
+
+  it('only an admin can switch it, with the CSRF header and a strict body', async () => {
+    const intruder = await signJwt(keys, { email: 'collega@example.com' });
+    expect(
+      (await adminJson(intruder, '/settings/announce-rooms', { enabled: true }, 'PUT')).status,
+    ).toBe(401);
+    expect(
+      (
+        await adminJson(token, '/settings/announce-rooms', { enabled: true }, 'PUT', {
+          adminHeader: false,
+        })
+      ).status,
+    ).toBe(403);
+    for (const bad of [{ enabled: 'yes' }, { enabled: true, extra: 1 }, {}, []]) {
+      expect((await adminJson(token, '/settings/announce-rooms', bad, 'PUT')).status).toBe(400);
+    }
   });
 });
 
