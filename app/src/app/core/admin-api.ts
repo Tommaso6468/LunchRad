@@ -4,6 +4,7 @@ import {
   adminMe,
   adminOverview,
   adminRooms,
+  announceRoomsStatus,
   auditPage,
   historyPage,
   teamKeyRotated,
@@ -11,6 +12,7 @@ import {
   type AdminError,
   type AdminOverview,
   type AdminRoom,
+  type AnnounceRoomsStatus,
   type AuditPage,
   type HistoryPage,
   type RestaurantInput,
@@ -96,6 +98,14 @@ export class AdminApi {
 
   async closeRoom(code: string): Promise<void> {
     await this.request('POST', `/rooms/${code}/close`, undefined, ANY);
+  }
+
+  announceRooms(): Promise<AnnounceRoomsStatus> {
+    return this.request('GET', '/settings/announce-rooms', undefined, announceRoomsStatus);
+  }
+
+  setAnnounceRooms(enabled: boolean): Promise<AnnounceRoomsStatus> {
+    return this.request('PUT', '/settings/announce-rooms', { enabled }, announceRoomsStatus);
   }
 
   teamKeyStatus(): Promise<TeamKeyStatus> {

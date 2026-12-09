@@ -3,12 +3,14 @@ import {
   apiErrorBody,
   configResponse,
   displayCredentials,
+  openRoomsResponse,
   presetList,
   statsResponse,
   roomCredentials,
   sessionResponse,
   type ApiError,
   type DisplayCredentials,
+  type OpenRoomsResponse,
   type PresetSummary,
   type StatsResponse,
   type RoomCredentials,
@@ -65,6 +67,11 @@ export class Api {
       displayCredentials,
       true,
     );
+  }
+
+  /** Open rooms to join without the code; empty with enabled=false when an admin switched it off. */
+  openRooms(): Promise<OpenRoomsResponse> {
+    return this.request('GET', '/api/rooms/open', undefined, openRoomsResponse, true);
   }
 
   joinRoom(code: string, name: string): Promise<RoomCredentials> {

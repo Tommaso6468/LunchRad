@@ -60,6 +60,8 @@ interface RoomMeta {
   ref: string;
   /** Hashes of big-screen tokens, oldest first (at most LIMITS.maxDisplays). */
   displays: string[];
+  /** Name of the list the room started from, for the open-rooms list; null for none. */
+  listName: string | null;
 }
 
 interface Vote {
@@ -120,6 +122,9 @@ export interface RoomSummary {
   phase: 'lobby' | 'spinning' | 'voting' | 'result';
   participants: number;
   connected: number;
+  /** The current host's name (the host can change). */
+  hostName: string;
+  listName: string | null;
 }
 export type JoinResult =
   | ({ ok: true } & Credentials)
@@ -154,6 +159,7 @@ export class Room extends DurableObject<Env> {
             visited: meta.visited ?? [],
             ref: meta.ref ?? randomId(),
             displays: meta.displays ?? [],
+            listName: meta.listName ?? null,
           }
         : null;
       const stored = await ctx.storage.list<Participant>({ prefix: 'p:' });
@@ -178,6 +184,7 @@ export class Room extends DurableObject<Env> {
     rawName: string,
     menu: readonly MenuItem[],
     visited: readonly string[] = [],
+    listName: string | null = null,
   ): Promise<InitResult> {
     if (this.meta) return { ok: false, error: 'exists' };
     const name = normalizeName(rawName);
@@ -202,6 +209,7 @@ export class Room extends DurableObject<Env> {
       visited: [...new Set(visited)].slice(0, 5000),
       ref: randomId(),
       displays: [],
+      listName: listName === null ? null : listName.slice(0, 100),
     };
     await this.persistMeta();
     await this.seedRestaurants(now, menu);
@@ -259,6 +267,8 @@ export class Room extends DurableObject<Env> {
       phase: this.meta.phase,
       participants: this.participants.size,
       connected: this.connectedIds().size,
+      hostName: this.participants.get(this.meta.hostId)?.name ?? '',
+      listName: this.meta.listName,
     };
   }
 

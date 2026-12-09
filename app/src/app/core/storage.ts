@@ -12,7 +12,11 @@ const KEYS = {
   sound: 'lunchrad.sound',
   roomPrefix: 'lunchrad.room.',
   displayPrefix: 'lunchrad.display.',
+  declinedInvites: 'lunchrad.invites.declined',
 } as const;
+
+/** Declined invitations kept; older ones are long expired (rooms live 30 minutes). */
+const DECLINED_MAX = 20;
 
 interface TeamSession {
   token: string;
@@ -115,6 +119,21 @@ export class DeviceStore {
 
   forgetDisplayToken(code: string): void {
     remove(KEYS.displayPrefix + code);
+  }
+
+  /**
+   * Invitations this device said no to (or let run out). Keyed by code and
+   * creation time, because room codes can be reused later.
+   */
+  inviteDeclined(code: string, createdAt: number): boolean {
+    const list = read<string[]>(KEYS.declinedInvites);
+    return Array.isArray(list) && list.includes(`${code}:${createdAt}`);
+  }
+
+  declineInvite(code: string, createdAt: number): void {
+    const list = read<string[]>(KEYS.declinedInvites);
+    const kept = (Array.isArray(list) ? list : []).filter((k) => typeof k === 'string');
+    write(KEYS.declinedInvites, [...kept, `${code}:${createdAt}`].slice(-DECLINED_MAX));
   }
 
   /** Rooms live at most 30 minutes; drop credentials that cannot be valid any more. */

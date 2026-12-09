@@ -4,6 +4,7 @@
  */
 import {
   WS_PROTOCOL,
+  OPEN_ROOMS_MAX,
   WS_TEAM_PREFIX,
   createRoomRequest,
   generateRoomCode,
@@ -14,7 +15,15 @@ import {
 import { Hono, type Context, type Next } from 'hono';
 import { isConfigured, type ConfiguredEnv, type Env } from './env.ts';
 import { apiError, apiOk, clientIp, readJson } from './http.ts';
-import { presetMenu, presetSummaries, registerRoom, stats, visitedKeys } from './db.ts';
+import {
+  announceRooms,
+  openRooms,
+  presetMenu,
+  presetSummaries,
+  registerRoom,
+  stats,
+  visitedKeys,
+} from './db.ts';
 import { teamKeyMatches } from './team-key.ts';
 import { issueTeamSession, verifyTeamSession } from './team-session.ts';
 import { verifyTurnstile } from './turnstile.ts';
@@ -107,8 +116,9 @@ api.post('/rooms', requireTeamSession, async (c) => {
     const result = await env.ROOMS.get(env.ROOMS.idFromName(code)).init(
       code,
       body.data.name,
-      menu,
+      menu.items,
       visited,
+      menu.name,
     );
     if (result.ok) {
       // Only so the admin can list and close it; a room works without it.
@@ -140,6 +150,38 @@ api.get('/presets', requireTeamSession, async (c) => {
     return apiError('rate_limited');
   }
   return apiOk({ presets: await presetSummaries(c.env.DB) });
+});
+
+/**
+ * Open rooms the team can join without typing the code, only when an admin
+ * switched announcing on. Behind the team session like everything else: the
+ * team key is what keeps outsiders out. Rooms that reached their result are
+ * left out; nobody is invited to a lunch that is already decided.
+ */
+api.get('/rooms/open', requireTeamSession, async (c) => {
+  const env = c.env as ConfiguredEnv;
+  if (await limited(env.JOIN_LIMITER, `read:${clientIp(c.req.raw)}`)) {
+    return apiError('rate_limited');
+  }
+  if (!(await announceRooms(env.DB)).enabled) return apiOk({ enabled: false, rooms: [] });
+  const rows = (await openRooms(env.DB, Date.now())).slice(0, OPEN_ROOMS_MAX);
+  const summaries = await Promise.all(
+    rows.map((row) => env.ROOMS.get(env.ROOMS.idFromName(row.code)).summary()),
+  );
+  const rooms = [];
+  for (const [i, row] of rows.entries()) {
+    const summary = summaries[i];
+    if (!summary || summary.phase === 'result') continue;
+    rooms.push({
+      code: row.code,
+      hostName: summary.hostName,
+      listName: summary.listName,
+      participants: summary.participants,
+      phase: summary.phase,
+      createdAt: row.createdAt,
+    });
+  }
+  return apiOk({ enabled: true, rooms });
 });
 
 api.post('/rooms/:code/join', requireTeamSession, async (c) => {
