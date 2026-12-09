@@ -13,11 +13,12 @@ import type { RoomState } from '@lunchrad/shared';
 const arrivals = new WeakMap<object, number>();
 
 export function markReceived(state: RoomState, at = performance.now()): void {
+  arrivals.set(state, at);
   if (state.spin) arrivals.set(state.spin, at);
   if (state.vote) arrivals.set(state.vote, at);
 }
 
-/** Arrival time of a spin or vote snapshot; `now` when it was never marked. */
+/** Arrival time of a room, spin or vote snapshot; `now` when it was never marked. */
 export function receivedAt(snapshot: object, now = performance.now()): number {
   return arrivals.get(snapshot) ?? now;
 }

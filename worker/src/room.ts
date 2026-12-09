@@ -282,9 +282,21 @@ export class Room extends DurableObject<Env> {
   // ---------- WebSocket upgrade ----------
 
   override async fetch(request: Request): Promise<Response> {
-    if (!this.meta) return new Response('Niet gevonden', { status: 404 });
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('Verwacht WebSocket', { status: 426 });
+    }
+    if (!this.meta) {
+      // The room is gone (expired, closed). A plain 404 reaches the browser
+      // as a dropped connection and the app would retry forever; a socket
+      // that closes with "unauthorized" tells it the room is over.
+      const { 0: client, 1: server } = new WebSocketPair();
+      server.accept();
+      server.close(CLOSE_CODES.unauthorized, 'room gone');
+      return new Response(null, {
+        status: 101,
+        webSocket: client,
+        headers: { 'Sec-WebSocket-Protocol': WS_PROTOCOL },
+      });
     }
     if (this.ctx.getWebSockets().length >= LIMITS.maxSockets) {
       return new Response('Te veel verbindingen', { status: 503 });

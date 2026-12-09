@@ -373,6 +373,14 @@ button.small.danger {
   font-weight: 700;
 }
 
+.banner-link {
+  display: inline-block;
+  margin-left: var(--space-2);
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
 .people {
   list-style: none;
   margin: 0;
